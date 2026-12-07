@@ -1,3 +1,4 @@
+import io
 import os
 import shutil
 import random
@@ -258,46 +259,74 @@ class OptionsScreen(Screen):
 
     def open_gallery(self, instance):
         try:
-            filechooser.open_file(
-                on_selection=self.handle_selection,
-                multiple=True,
-                filters=[["Immagini", "*.png", "*.jpg", "*.jpeg", "*.webp"]]
-            )
+            kwargs = {
+                "on_selection": self.handle_selection,
+                "multiple": True
+            }
+            if platform != 'android':
+                kwargs["filters"] = [["Immagini", "*.png", "*.jpg", "*.jpeg", "*.webp"]]
+            filechooser.open_file(**kwargs)
         except Exception as e:
             self.status_label.color = (1, 0.3, 0.3, 1)
             self.status_label.text = f"Errore apertura galleria: {e}"
 
+
     def handle_selection(self, selection):
         # Plyer esegue questo callback su un thread secondario: usiamo Clock per aggiornare la UI
         Clock.schedule_once(lambda dt: self._copy_selected_files(selection), 0)
+
+    def _open_image_any_platform(self, src_path):
+        """Apre un'immagine sia da percorso standard sia da URI content:// su Android."""
+        if platform == 'android' and str(src_path).startswith('content://'):
+            from jnius import autoclass
+            Uri = autoclass('android.net.Uri')
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            resolver = PythonActivity.mActivity.getContentResolver()
+            input_stream = resolver.openInputStream(Uri.parse(src_path))
+            
+            # Legge tutti i byte dallo stream Android
+            baos = autoclass('java.io.ByteArrayOutputStream')()
+            buf = bytearray(4096)
+            while True:
+                n = input_stream.read(buf)
+                if n == -1:
+                    break
+                baos.write(buf, 0, n)
+            input_stream.close()
+            
+            raw_bytes = bytes(baos.toByteArray())
+            return PILImage.open(io.BytesIO(raw_bytes))
+        else:
+            return PILImage.open(src_path)
 
     def _copy_selected_files(self, selection):
         if not selection:
             return
             
         copied = 0
+        errors = 0
         for src_path in selection:
-            if os.path.exists(src_path):
-                filename = f"foto_{random.randint(10000, 99999)}.jpg"
-                dst_path = os.path.join(DEFAULT_PATH, filename)
-                try:
-                    with PILImage.open(src_path) as img:
-                        # 1. Corregge l'orientamento (evita foto sdraiate su Android)
-                        img = ImageOps.exif_transpose(img)
-                        # 2. Converte in RGB (necessario per salvare PNG/WEBP come JPG)
-                        if img.mode in ("RGBA", "P"):
-                            img = img.convert("RGB")
-                        # 3. Ridimensiona mantenendo le proporzioni (max 600x600 px)
-                        img.thumbnail((600, 600), PILImage.Resampling.LANCZOS)
-                        img.save(dst_path, "JPEG", quality=85)
-                    copied += 1
-                except Exception as e:
-                    print(f"Errore elaborazione {src_path}: {e}")
+            filename = f"foto_{random.randint(10000, 99999)}.jpg"
+            dst_path = os.path.join(DEFAULT_PATH, filename)
+            try:
+                with self._open_image_any_platform(src_path) as img:
+                    img = ImageOps.exif_transpose(img)
+                    if img.mode in ("RGBA", "P"):
+                        img = img.convert("RGB")
+                    img.thumbnail((600, 600), PILImage.Resampling.LANCZOS)
+                    img.save(dst_path, "JPEG", quality=85)
+                copied += 1
+            except Exception as e:
+                errors += 1
+                print(f"Errore elaborazione {src_path}: {e}")
                     
         self.update_photo_count()
         if copied > 0:
             self.status_label.color = (0.3, 1, 0.3, 1)
             self.status_label.text = f"Importate {copied} nuove foto!\n" + self.status_label.text
+        elif errors > 0:
+            self.status_label.color = (1, 0.3, 0.3, 1)
+            self.status_label.text = f"Errore importazione ({errors} file). Controlla i log."
 
     def clear_photos(self, instance):
         removed = 0
@@ -442,7 +471,7 @@ class GameScreen(Screen):
                 self.second_selected = card
                 self.attempts += 1
                 self.score_label.text = f"Tentativi: {self.attempts}"
-                Clock.schedule_once(self.check_match, 2.0)
+                Clock.schedule_once(self.check_match, 0.8)
 
     def check_match(self, dt):
         if not self.first_selected or not self.second_selected:
