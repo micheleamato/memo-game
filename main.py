@@ -1,5 +1,8 @@
-import io
 import os
+import io
+import math
+import wave
+import struct
 import shutil
 import random
 from kivy.uix.image import Image
@@ -14,6 +17,11 @@ from kivy.uix.textinput import TextInput
 from kivy.clock import Clock
 from kivy.storage.jsonstore import JsonStore
 from kivy.utils import platform
+from kivy.core.audio import SoundLoader
+from kivy.animation import Animation
+from kivy.graphics import Color, RoundedRectangle, Rectangle
+
+
 try:
     from plyer import filechooser
 except ImportError:
@@ -44,6 +52,40 @@ else:
     CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memo_config.json")
 
 store = JsonStore(CONFIG_PATH)
+TADA_WAV_PATH = os.path.join(os.path.dirname(CONFIG_PATH), "tada.wav")
+
+def ensure_tada_sound():
+    """Genera un breve accordo festoso tipo 'Ta-da!' (Do5 -> Mi5 + Sol5 + Do6)."""
+    if os.path.exists(TADA_WAV_PATH):
+        return
+    sample_rate = 44100
+    notes = [
+        (523.25, 0.14),   # "Ta" (Do5)
+        (659.25, 0.55),   # "Da!" (accordo maggiore: Mi5 + Sol5 + Do6)
+    ]
+    chord_freqs = [659.25, 783.99, 1046.50]
+
+    with wave.open(TADA_WAV_PATH, "w") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(sample_rate)
+
+        frames = bytearray()
+        for idx, (freq, dur) in enumerate(notes):
+            total_samples = int(sample_rate * dur)
+            for i in range(total_samples):
+                t = i / sample_rate
+                # Invelloppo morbido per evitare click audio
+                env = min(1.0, i / 400.0) * math.exp(-3.2 * t)
+                if idx == 0:
+                    val = math.sin(2 * math.pi * freq * t)
+                else:
+                    val = sum(math.sin(2 * math.pi * f * t) for f in chord_freqs) / len(chord_freqs)
+                sample = int(max(-1.0, min(1.0, val * env * 0.85)) * 32767)
+                frames.extend(struct.pack("<h", sample))
+        wav_file.writeframes(frames)
+
+ensure_tada_sound()
 
 
 
@@ -502,54 +544,79 @@ class GameScreen(Screen):
     def go_back(self, instance):
         self.manager.current = 'menu'
 
-
 class VictoryScreen(Screen):
-    """Schermata mostrata al completamento della partita con messaggio personalizzato."""
+    """Schermata mostrata al completamento della partita con coriandoli e suono Ta-da!"""
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.images_cache = []
+        self.confetti_particles = []
+        self.confetti_event = None
+        self.tada_sound = SoundLoader.load(TADA_WAV_PATH)
+
         layout = BoxLayout(orientation='vertical', padding=30, spacing=20)
         
+        # Contenitore evidenziato per il messaggio di vittoria
+        self.banner_box = BoxLayout(padding=20, size_hint_y=0.45)
+        with self.banner_box.canvas.before:
+            Color(1, 0.84, 0.15, 0.9)  # Bordo oro
+            self.border_rect = RoundedRectangle(pos=self.banner_box.pos, size=self.banner_box.size, radius=[28])
+            Color(0.14, 0.22, 0.36, 1)  # Interno card
+            self.bg_rect = RoundedRectangle(pos=self.banner_box.pos, size=self.banner_box.size, radius=[25])
+            
+        self.banner_box.bind(pos=self._update_banner, size=self._update_banner)
+
         self.message_label = Label(
             text=DEFAULT_VICTORY_MSG,
-            font_size=28,
+            font_size=34,
+            bold=True,
+            color=(1, 0.88, 0.2, 1),
             halign='center',
             valign='middle',
-            size_hint_y=0.45
+            opacity=0
         )
         self.message_label.bind(size=self._update_text_width)
-        layout.add_widget(self.message_label)
+        self.banner_box.add_widget(self.message_label)
+        layout.add_widget(self.banner_box)
         
         self.stats_label = Label(
             text="",
-            font_size=20,
-            color=(0.8, 0.9, 1, 1),
+            font_size=22,
+            bold=True,
+            color=(0.8, 0.95, 1, 1),
             size_hint_y=0.15
         )
         layout.add_widget(self.stats_label)
         
-        btn_replay = Button(
+        btn_replay = RoundedButton(
             text="Gioca Ancora",
-            font_size=22,
+            font_size=24,
             size_hint_y=0.18,
-            background_color=(0.2, 0.7, 0.3, 1)
+            bg_color=(0.15, 0.78, 0.42, 1),
+            radius=25
         )
         btn_replay.bind(on_press=self.play_again)
         layout.add_widget(btn_replay)
         
-        btn_menu = Button(
+        btn_menu = RoundedButton(
             text="Torna al Menu",
             font_size=20,
             size_hint_y=0.15,
-            background_color=(0.2, 0.6, 1, 1)
+            bg_color=(0.22, 0.55, 0.92, 1),
+            radius=22
         )
         btn_menu.bind(on_press=self.go_to_menu)
         layout.add_widget(btn_menu)
         
         self.add_widget(layout)
 
+    def _update_banner(self, instance, value):
+        self.border_rect.pos = instance.pos
+        self.border_rect.size = instance.size
+        self.bg_rect.pos = (instance.x + 4, instance.y + 4)
+        self.bg_rect.size = (max(0, instance.width - 8), max(0, instance.height - 8))
+
     def _update_text_width(self, instance, value):
-        instance.text_size = (instance.width * 0.9, None)
+        instance.text_size = (instance.width * 0.92, None)
 
     def set_results(self, attempts, images):
         self.images_cache = images
@@ -561,6 +628,82 @@ class VictoryScreen(Screen):
             custom_msg = DEFAULT_VICTORY_MSG
             
         self.message_label.text = custom_msg
+
+    def on_enter(self):
+        # 1. Riproduce il suono Ta-da!
+        if self.tada_sound:
+            self.tada_sound.stop()
+            self.tada_sound.play()
+
+        # 2. Animazione pop del messaggio
+        self.message_label.opacity = 0
+        self.message_label.font_size = 20
+        anim = Animation(opacity=1, font_size=36, duration=0.45, t='out_back')
+        anim.start(self.message_label)
+
+        # 3. Avvia i coriandoli
+        self.start_confetti()
+
+    def on_leave(self):
+        self.stop_confetti()
+
+    def start_confetti(self):
+        self.stop_confetti()
+        palette = [
+            (1.0, 0.25, 0.35, 1),  # Rosso
+            (1.0, 0.84, 0.15, 1),  # Oro
+            (0.20, 0.85, 0.45, 1), # Verde
+            (0.25, 0.70, 1.0, 1),  # Azzurro
+            (0.95, 0.40, 0.90, 1), # Magenta
+            (1.0, 0.55, 0.15, 1),  # Arancione
+        ]
+        w = max(self.width, 400)
+        h = max(self.height, 700)
+
+        with self.canvas.after:
+            for _ in range(70):
+                color = Color(*random.choice(palette))
+                x = random.uniform(0, w)
+                y = random.uniform(h * 0.6, h * 1.4)
+                cw = random.uniform(8, 16)
+                ch = random.uniform(10, 20)
+                rect = Rectangle(pos=(x, y), size=(cw, ch))
+                self.confetti_particles.append({
+                    "rect": rect,
+                    "color": color,
+                    "x": x,
+                    "y": y,
+                    "vy": random.uniform(140, 320),
+                    "sway_speed": random.uniform(2.0, 5.0),
+                    "sway_amp": random.uniform(15, 45),
+                    "phase": random.uniform(0, math.pi * 2),
+                    "time": 0.0
+                })
+
+        self.confetti_event = Clock.schedule_interval(self._update_confetti, 1 / 60.0)
+
+    def _update_confetti(self, dt):
+        w = max(self.width, 400)
+        h = max(self.height, 700)
+        for p in self.confetti_particles:
+            p["time"] += dt
+            p["y"] -= p["vy"] * dt
+            offset_x = math.sin(p["time"] * p["sway_speed"] + p["phase"]) * p["sway_amp"]
+            p["rect"].pos = (p["x"] + offset_x, p["y"])
+
+            # Riporta il coriandolo in alto quando esce dal fondo
+            if p["y"] < -30:
+                p["y"] = h + random.uniform(10, 120)
+                p["x"] = random.uniform(0, w)
+
+    def stop_confetti(self):
+        if self.confetti_event:
+            self.confetti_event.cancel()
+            self.confetti_event = None
+        for p in self.confetti_particles:
+            self.canvas.after.remove(p["color"])
+            self.canvas.after.remove(p["rect"])
+        self.confetti_particles.clear()
 
     def play_again(self, instance):
         game_screen = self.manager.get_screen('game')
