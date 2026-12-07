@@ -23,7 +23,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y git zip unzip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev automake libtool-bin
           pip install --upgrade pip setuptools wheel
-          pip install git+https://github.com cython==0.29.36
+          pip install buildozer cython==0.29.36
+          python3 -c "import buildozer, pathlib; p = pathlib.Path(buildozer.__file__).parent / 'targets' / 'android.py'; txt = p.read_text(); p.write_text(txt.replace('if v == \'0\':', 'if \'rc\' in v or v == \'0\':'))"
 
       - name: Build with Buildozer
         run: |
