@@ -95,10 +95,13 @@ fullscreen = 0
 #android.features = android.hardware.usb.host
 
 # (int) Target Android API, should be as high as possible.
-android.api = 33
+android.api = 34
 
 # (int) Minimum API your APK / AAB will support.
 android.minapi = 21
+
+# (str) Android build tools version to use
+android.build_tools = 34.0.0
 
 # (int) Android SDK version to use
 #android.sdk = 20
