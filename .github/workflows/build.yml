@@ -25,17 +25,14 @@ jobs:
           pip install --upgrade pip setuptools wheel
           pip install buildozer==1.5.0 cython==0.29.36
           python3 - << 'EOF'
-          import buildozer, pathlib, re
+          import buildozer, pathlib
           p = pathlib.Path(buildozer.__file__).parent / 'targets' / 'android.py'
           txt = p.read_text()
-          new_txt, count = re.subn(
-              r"for\s+(\w+)\s+in\s+(\w+)\s+if\s+\1\.startswith\(['\"]build-tools;['\"]\)",
-              r"for \1 in \2 if \1.startswith('build-tools;') and not any(k in \1 for k in ('rc', 'alpha', 'beta'))",
-              txt
-          )
-          assert count > 0, "Pattern build-tools non trovato:\n" + "\n".join(l for l in txt.splitlines() if "build-tools" in l)
-          p.write_text(new_txt)
-          print(f"Patch applicata ({count} occorrenze)!")
+          old = "if not line.strip().startswith('build-tools;'):"
+          new = "if not line.strip().startswith('build-tools;') or any(k in line for k in ('rc', 'alpha', 'beta')):"
+          assert old in txt
+          p.write_text(txt.replace(old, new))
+          print("Patch build-tools applicata con successo!")
           EOF
 
       - name: Build with Buildozer
