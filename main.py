@@ -21,6 +21,8 @@ from kivy.core.audio import SoundLoader
 from kivy.animation import Animation
 from kivy.graphics import Color, RoundedRectangle, Rectangle
 from kivy.utils import platform
+from kivy.uix.modalview import ModalView
+
 
 
 try:
@@ -520,23 +522,67 @@ class GameScreen(Screen):
                 self.score_label.text = f"Tentativi: {self.attempts}"
                 Clock.schedule_once(self.check_match, 0.8)
 
+    def show_matched_preview(self, image_path, is_last_pair):
+        """Mostra la foto indovinata in primo piano finché l'utente non tocca lo schermo."""
+        modal = ModalView(
+            size_hint=(0.88, 0.78),
+            background_color=(0, 0, 0, 0.75),
+            auto_dismiss=False  # Disattiviamo la chiusura automatica doppia
+        )
+
+        box = BoxLayout(orientation='vertical', padding=16, spacing=12)
+        with box.canvas.before:
+            Color(0.14, 0.22, 0.36, 1)
+            bg_rect = RoundedRectangle(pos=box.pos, size=box.size, radius=[24])
+        box.bind(
+            pos=lambda inst, val: setattr(bg_rect, 'pos', inst.pos),
+            size=lambda inst, val: setattr(bg_rect, 'size', inst.size)
+        )
+
+        big_img = Image(source=image_path, fit_mode="contain", size_hint_y=0.88)
+        hint_lbl = Label(
+            text="Coppia trovata! Tocca per continuare",
+            font_size=20,
+            bold=True,
+            color=(0.3, 1, 0.5, 1),
+            size_hint_y=0.12
+        )
+
+        box.add_widget(big_img)
+        box.add_widget(hint_lbl)
+        modal.add_widget(box)
+
+        closed = {"done": False}
+
+        def close_modal(instance, touch):
+            if closed["done"]:
+                return True
+            closed["done"] = True
+            modal.dismiss()
+            if is_last_pair:
+                Clock.schedule_once(self.trigger_victory, 0.15)
+            return True
+
+        modal.bind(on_touch_down=close_modal)
+        modal.open()
+
     def check_match(self, dt):
         if not self.first_selected or not self.second_selected:
             return
             
         try:
             if self.first_selected.image_path == self.second_selected.image_path:
+                matched_img = self.first_selected.image_path
                 self.first_selected.set_matched()
                 self.second_selected.set_matched()
                 self.matched_pairs += 1
                 
-                if self.matched_pairs == self.total_pairs:
-                    Clock.schedule_once(self.trigger_victory, 0.6)
+                is_last = (self.matched_pairs == self.total_pairs)
+                self.show_matched_preview(matched_img, is_last)
             else:
                 self.first_selected.hide()
                 self.second_selected.hide()
         finally:
-            # Sblocca SEMPRE le carte selezionate per permettere i clic successivi
             self.first_selected = None
             self.second_selected = None
 
