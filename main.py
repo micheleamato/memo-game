@@ -356,7 +356,8 @@ class OptionsScreen(Screen):
                     img = ImageOps.exif_transpose(img)
                     if img.mode in ("RGBA", "P"):
                         img = img.convert("RGB")
-                    img.thumbnail((600, 600), PILImage.Resampling.LANCZOS)
+                    resample_filter = getattr(PILImage, "Resampling", PILImage).LANCZOS
+                    img.thumbnail((600, 600), resample_filter)
                     img.save(dst_path, "JPEG", quality=85)
                 copied += 1
             except Exception as e:
