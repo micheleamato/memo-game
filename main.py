@@ -20,6 +20,7 @@ from kivy.utils import platform
 from kivy.core.audio import SoundLoader
 from kivy.animation import Animation
 from kivy.graphics import Color, RoundedRectangle, Rectangle
+from kivy.utils import platform
 
 
 try:
@@ -86,7 +87,6 @@ def ensure_tada_sound():
         wav_file.writeframes(frames)
 
 ensure_tada_sound()
-
 
 
 class RoundedButton(Button):
@@ -317,29 +317,30 @@ class OptionsScreen(Screen):
         # Plyer esegue questo callback su un thread secondario: usiamo Clock per aggiornare la UI
         Clock.schedule_once(lambda dt: self._copy_selected_files(selection), 0)
 
+    # 1. Sostituisci _open_image_any_platform dentro OptionsScreen
     def _open_image_any_platform(self, src_path):
         """Apre un'immagine sia da percorso standard sia da URI content:// su Android."""
-        if platform == 'android' and str(src_path).startswith('content://'):
+        src_str = str(src_path)
+        if platform == 'android' and src_str.startswith('content://'):
             from jnius import autoclass
             Uri = autoclass('android.net.Uri')
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
             resolver = PythonActivity.mActivity.getContentResolver()
-            input_stream = resolver.openInputStream(Uri.parse(src_path))
-            
-            # Legge tutti i byte dallo stream Android
+            input_stream = resolver.openInputStream(Uri.parse(src_str))
+
+            # Legge byte per byte o tramite buffer Java nativo compatibile con Pyjnius
             baos = autoclass('java.io.ByteArrayOutputStream')()
-            buf = bytearray(4096)
-            while True:
-                n = input_stream.read(buf)
-                if n == -1:
-                    break
-                baos.write(buf, 0, n)
+            data = input_stream.read()
+            while data != -1:
+                baos.write(data)
+                data = input_stream.read()
             input_stream.close()
-            
+
             raw_bytes = bytes(baos.toByteArray())
             return PILImage.open(io.BytesIO(raw_bytes))
         else:
-            return PILImage.open(src_path)
+            return PILImage.open(src_str)
+
 
     def _copy_selected_files(self, selection):
         if not selection:
@@ -360,6 +361,7 @@ class OptionsScreen(Screen):
                 copied += 1
             except Exception as e:
                 errors += 1
+                last_error = str(e)
                 print(f"Errore elaborazione {src_path}: {e}")
                     
         self.update_photo_count()
@@ -368,7 +370,9 @@ class OptionsScreen(Screen):
             self.status_label.text = f"Importate {copied} nuove foto!\n" + self.status_label.text
         elif errors > 0:
             self.status_label.color = (1, 0.3, 0.3, 1)
-            self.status_label.text = f"Errore importazione ({errors} file). Controlla i log."
+            self.status_label.text = f"Errore: {last_error}"
+            #self.status_label.text = f"Errore importazione ({errors} file). Controlla i log."
+            
 
     def clear_photos(self, instance):
         removed = 0
@@ -715,6 +719,7 @@ class VictoryScreen(Screen):
 
 
 class MemoApp(App):
+    
     def build(self):
         sm = ScreenManager()
         sm.add_widget(MainMenuScreen(name='menu'))
@@ -723,6 +728,21 @@ class MemoApp(App):
         sm.add_widget(VictoryScreen(name='victory'))
         return sm
 
+    def on_start(self):
+        if platform == 'android':
+            from android.permissions import request_permissions, Permission
+            from jnius import autoclass
+            BuildVersion = autoclass('android.os.Build$VERSION')
+            
+            perms = [
+                Permission.READ_EXTERNAL_STORAGE,
+                Permission.WRITE_EXTERNAL_STORAGE
+            ]
+            # READ_MEDIA_IMAGES esiste solo da Android 13 (API 33) in poi
+            if BuildVersion.SDK_INT >= 33:
+                perms.append(Permission.READ_MEDIA_IMAGES)
+                
+            request_permissions(perms)
 
 if __name__ == '__main__':
     MemoApp().run()
