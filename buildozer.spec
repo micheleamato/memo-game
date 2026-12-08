@@ -1,4 +1,4 @@
-# This .spec config file tells Buildozer an app's requirements for being built.
+ìù0# This .spec config file tells Buildozer an app's requirements for being built.
 #
 # It largely follows the syntax of an .ini file.
 # See the end of the file for more details and warnings about common mistakes.
@@ -89,7 +89,8 @@ fullscreen = 0
 
 # (list) Permissions
 # Non servono permessi speciali perché usiamo la cartella privata dell'app e il selettore di sistema
-#android.permissions =
+android.permissions = READ_EXTERNAL_STORAGE, WRITE_EXTERNAL_STORAGE, READ_MEDIA_IMAGES
+
 
 # (list) features (adds uses-feature -tags to manifest)
 #android.features = android.hardware.usb.host
