@@ -34,7 +34,7 @@ source.exclude_dirs = tests, bin, venv, .git, .github
 #source.exclude_patterns = license,images/*/*.jpg
 
 # (str) Application versioning (method 1)
-version = 3
+version = 1.0
 
 # (str) Application versioning (method 2)
 # version.regex = __version__ = ['"](.*)['"]
@@ -42,7 +42,8 @@ version = 3
 
 # (list) Application requirements
 # comma separated e.g. requirements = sqlite3,kivy
-requirements = python3,kivy,pillow,plyer
+requirements = python3,kivy,pillow,plyer,pyjnius
+
 
 # (str) Custom source folders for requirements
 # Sets custom source for any requirements with recipes
@@ -108,7 +109,7 @@ android.build_tools = 34.0.0
 #android.sdk = 20
 
 # (str) Android NDK version to use
-#android.ndk = 23b
+android.ndk = 25b
 
 # (int) Android NDK API to use. This is the minimum API your app will support, it should usually match android.minapi.
 #android.ndk_api = 21
@@ -248,7 +249,6 @@ android.archs = arm64-v8a, armeabi-v7a
 
 # (bool) enables Android auto backup feature (Android API >=23)
 android.allow_backup = True
-p4a.branch = release-2024.01.21
 
 # (str) XML file for custom backup rules
 # android.backup_rules =
@@ -279,7 +279,7 @@ p4a.branch = release-2024.01.21
 #p4a.fork = kivy
 
 # (str) python-for-android branch to use, defaults to master
-#p4a.branch = master
+p4a.branch = release-2024.01.21
 
 # (str) python-for-android specific commit to use
 #p4a.commit = HEAD
