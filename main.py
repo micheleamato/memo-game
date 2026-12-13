@@ -294,7 +294,7 @@ class InternalGalleryScreen(Screen):
         if count == 0:
             self.grid.cols = 1
             empty_lbl = Label(
-                text="Nessuna foto presente nella galleria interna.\nTorna indietro e premi 'Importa Foto'.",
+                text="Nessuna foto presente nella galleria interna.\n Torna indietro e premi 'Importa Foto'.",
                 font_size=24,
                 bold=True,
                 halign='center',
