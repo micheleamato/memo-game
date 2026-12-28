@@ -29,35 +29,61 @@ try:
 except ImportError:
     filechooser = None
 
-# Percorso base dell'applicazione (per asset interni come i suoni)
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SOUNDS_DIR = os.path.join(BASE_DIR, "assets", "sounds")
-os.makedirs(SOUNDS_DIR, exist_ok=True)
-
-TADA_WAV_PATH = os.path.join(SOUNDS_DIR, "tada.wav")
-VICTORY_WAV_PATH = os.path.join(SOUNDS_DIR, "victory.wav")
-
-# Calcola il percorso sicuro per foto e configurazioni senza bisogno di permessi su Android 10+
 if platform == 'android':
+    from android import activity
     from jnius import autoclass
-    PythonActivity = autoclass('org.kivy.android.PythonActivity')
-    context = PythonActivity.mActivity
-    external_files_dir = context.getExternalFilesDir(None).getAbsolutePath()
-    DEFAULT_PATH = os.path.join(external_files_dir, "MemoPhotos")
-    CONFIG_PATH = os.path.join(external_files_dir, "memo_config.json")
-else:
-    DEFAULT_PATH = os.path.join(os.path.expanduser("~"), "Downloads", "MemoPhotos")
-    CONFIG_PATH = os.path.join(BASE_DIR, "memo_config.json")
+    Intent = autoclass('android.content.Intent')
 
-os.makedirs(DEFAULT_PATH, exist_ok=True)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_VICTORY_MSG = "Complimenti! Hai trovato tutte le coppie!"
-store = JsonStore(CONFIG_PATH)
+
+# Variabili globali inizializzate in sicurezza all'avvio dell'app (in MemoApp.build)
+DEFAULT_PATH = ""
+CONFIG_PATH = ""
+SOUNDS_DIR = ""
+VICTORY_WAV_PATH = ""
+store = None
+
+
+def init_app_paths(app_instance):
+    """Inizializza tutti i percorsi scrivibili in sicurezza dopo l'avvio di Kivy/Android."""
+    global DEFAULT_PATH, CONFIG_PATH, SOUNDS_DIR, VICTORY_WAV_PATH, store
+
+    if platform == 'android':
+        PythonActivity = autoclass('org.kivy.android.PythonActivity')
+        context = PythonActivity.mActivity
+        ext_dir = context.getExternalFilesDir(None)
+        if ext_dir is not None:
+            base_storage = ext_dir.getAbsolutePath()
+        else:
+            base_storage = app_instance.user_data_dir
+    else:
+        base_storage = os.path.join(os.path.expanduser("~"), "Downloads")
+
+    DEFAULT_PATH = os.path.join(base_storage, "MemoPhotos")
+    CONFIG_PATH = os.path.join(base_storage, "memo_config.json")
+    SOUNDS_DIR = os.path.join(base_storage, "sounds")
+
+    os.makedirs(DEFAULT_PATH, exist_ok=True)
+    os.makedirs(SOUNDS_DIR, exist_ok=True)
+
+    VICTORY_WAV_PATH = os.path.join(SOUNDS_DIR, "victory.wav")
+
+    store = JsonStore(CONFIG_PATH)
+    ensure_sounds()
+
+
+def is_sound_enabled():
+    """Restituisce True se i suoni sono attivi nelle impostazioni."""
+    if store is not None and store.exists('settings'):
+        return store.get('settings').get('sound_enabled', True)
+    return True
 
 
 def get_internal_photos():
     """Restituisce la lista ordinata dei percorsi delle foto nella galleria interna."""
     valid_extensions = ('.png', '.jpg', '.jpeg', '.webp')
-    if not os.path.exists(DEFAULT_PATH):
+    if not DEFAULT_PATH or not os.path.exists(DEFAULT_PATH):
         return []
     files = [
         os.path.join(DEFAULT_PATH, f)
@@ -69,44 +95,10 @@ def get_internal_photos():
 
 
 def ensure_sounds():
-    """Genera i file audio nella cartella assets/sounds se non esistono ancora."""
+    """Genera il file audio per la vittoria finale nella cartella scrivibile se non esiste ancora."""
     sample_rate = 44100
 
-    # 1. Suono dolce, morbido e delicato (tipo carillon/marimba) per ogni coppia trovata
-    if not os.path.exists(TADA_WAV_PATH):
-        # Due note morbide ascendenti (Mi5 -> Sol5) sovrapposte con attacco soffice e volume moderato
-        chime_notes = [
-            (659.25, 0.00, 0.38, 0.35),  # Mi5 dolce
-            (783.99, 0.11, 0.45, 0.42),  # Sol5 dolce subito dopo
-        ]
-        total_duration = 0.60
-        total_samples = int(sample_rate * total_duration)
-
-        with wave.open(TADA_WAV_PATH, "w") as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(sample_rate)
-
-            frames = bytearray()
-            for i in range(total_samples):
-                t = i / sample_rate
-                val = 0.0
-                for freq, start_t, dur, amp in chime_notes:
-                    if start_t <= t <= start_t + dur:
-                        local_t = t - start_t
-                        # Attacco morbido (fade-in di ~25ms) e decadimento naturale
-                        attack = min(1.0, local_t / 0.025)
-                        decay = math.exp(-5.5 * local_t)
-                        env = attack * decay
-                        # Onda sinusoidale pura + un accenno leggerissimo all'ottava superiore per calore
-                        tone = 0.90 * math.sin(2 * math.pi * freq * local_t) + 0.10 * math.sin(2 * math.pi * (freq * 2) * local_t)
-                        val += tone * env * amp
-
-                sample = int(max(-1.0, min(1.0, val)) * 32767)
-                frames.extend(struct.pack("<h", sample))
-            wav_file.writeframes(frames)
-
-    # 2. Fanfara più ricca e coinvolgente per la vittoria finale
+    # Fanfara per la vittoria finale
     if not os.path.exists(VICTORY_WAV_PATH):
         sequence = [
             ([523.25], 0.14),                    # Do5
@@ -138,9 +130,6 @@ def ensure_sounds():
             wav_file.writeframes(frames)
 
 
-ensure_sounds()
-
-
 class RoundedButton(Button):
     """Pulsante personalizzato ad alta leggibilità con angoli arrotondati ed effetto rilievo."""
     def __init__(self, bg_color=(0.18, 0.75, 0.42, 1), radius=25, **kwargs):
@@ -161,6 +150,11 @@ class RoundedButton(Button):
             self.rect = RoundedRectangle(pos=self.pos, size=self.size, radius=self.radius)
 
         self.bind(pos=self._update_graphics, size=self._update_graphics, state=self._update_state)
+
+    def set_bg_color(self, new_color):
+        self.bg_color = new_color
+        self.rect_color.rgba = new_color
+        self._update_graphics()
 
     def _update_graphics(self, *args):
         self.text_size = (self.width * 0.92, None)
@@ -294,7 +288,7 @@ class InternalGalleryScreen(Screen):
         if count == 0:
             self.grid.cols = 1
             empty_lbl = Label(
-                text="Nessuna foto presente nella galleria interna.\n Torna indietro e premi 'Importa Foto'.",
+                text="Nessuna foto presente nella galleria interna.\nTorna indietro e premi 'Importa Nuove Foto'.",
                 font_size=24,
                 bold=True,
                 halign='center',
@@ -404,14 +398,16 @@ class InternalGalleryScreen(Screen):
 
 
 class OptionsScreen(Screen):
-    """Schermata Opzioni con conteggio foto ben visibile e accesso alla galleria interna."""
+    """Schermata Opzioni con conteggio foto ben visibile, toggle suoni e accesso alla galleria interna."""
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        layout = BoxLayout(orientation='vertical', padding=[25, 18, 25, 18], spacing=12)
+        self.sound_enabled = True
 
-        layout.add_widget(Label(text="OPZIONI", font_size=34, bold=True, size_hint_y=0.09))
+        layout = BoxLayout(orientation='vertical', padding=[25, 14, 25, 14], spacing=10)
 
-        count_box = BoxLayout(padding=[12, 6, 12, 6], size_hint_y=0.10)
+        layout.add_widget(Label(text="OPZIONI", font_size=32, bold=True, size_hint_y=0.08))
+
+        count_box = BoxLayout(padding=[12, 6, 12, 6], size_hint_y=0.09)
         with count_box.canvas.before:
             Color(0.16, 0.26, 0.42, 1)
             self.count_bg = RoundedRectangle(pos=count_box.pos, size=count_box.size, radius=[16])
@@ -422,7 +418,7 @@ class OptionsScreen(Screen):
 
         self.gallery_count_label = Label(
             text="Foto nella galleria: 0",
-            font_size=26,
+            font_size=24,
             bold=True,
             color=(0.35, 0.95, 0.55, 1)
         )
@@ -431,85 +427,127 @@ class OptionsScreen(Screen):
 
         btn_import = RoundedButton(
             text="Importa Nuove Foto",
-            font_size=25,
-            size_hint_y=0.12,
+            font_size=24,
+            size_hint_y=0.11,
             bg_color=(0.18, 0.72, 0.35, 1),
-            radius=20
+            radius=18
         )
         btn_import.bind(on_press=self.open_gallery)
         layout.add_widget(btn_import)
 
         btn_manage = RoundedButton(
             text="Gestisci / Elimina Foto",
-            font_size=24,
-            size_hint_y=0.12,
+            font_size=23,
+            size_hint_y=0.11,
             bg_color=(0.90, 0.52, 0.16, 1),
-            radius=20
+            radius=18
         )
         btn_manage.bind(on_press=self.open_internal_gallery)
         layout.add_widget(btn_manage)
 
+        self.btn_sound = RoundedButton(
+            text="Suoni: ATTIVI",
+            font_size=23,
+            size_hint_y=0.11,
+            bg_color=(0.18, 0.68, 0.45, 1),
+            radius=18
+        )
+        self.btn_sound.bind(on_press=self.toggle_sound)
+        layout.add_widget(self.btn_sound)
+
         self.pairs_label = Label(
             text="Coppie: 8 (16 carte)",
-            font_size=24,
+            font_size=23,
             bold=True,
-            size_hint_y=0.07
+            size_hint_y=0.06
         )
         layout.add_widget(self.pairs_label)
 
-        self.pairs_slider = Slider(min=2, max=12, value=8, step=1, size_hint_y=0.09)
+        self.pairs_slider = Slider(min=2, max=12, value=8, step=1, size_hint_y=0.08)
         self.pairs_slider.bind(value=self.on_pairs_change)
         layout.add_widget(self.pairs_slider)
 
-        layout.add_widget(Label(text="Messaggio di vittoria:", font_size=22, bold=True, size_hint_y=0.06))
-        self.victory_msg_input = TextInput(multiline=False, font_size=22, size_hint_y=0.10)
+        layout.add_widget(Label(text="Messaggio di vittoria:", font_size=21, bold=True, size_hint_y=0.05))
+        self.victory_msg_input = TextInput(multiline=False, font_size=21, size_hint_y=0.09)
         layout.add_widget(self.victory_msg_input)
 
         btn_save = RoundedButton(
             text="Salva Impostazioni",
-            font_size=25,
-            size_hint_y=0.12,
+            font_size=24,
+            size_hint_y=0.11,
             bg_color=(0.20, 0.58, 0.95, 1),
-            radius=20
+            radius=18
         )
         btn_save.bind(on_press=self.save_settings)
         layout.add_widget(btn_save)
 
         btn_back = RoundedButton(
             text="Torna al Menu",
-            font_size=25,
-            size_hint_y=0.12,
+            font_size=24,
+            size_hint_y=0.11,
             bg_color=(0.45, 0.50, 0.58, 1),
-            radius=20
+            radius=18
         )
         btn_back.bind(on_press=self.go_back)
         layout.add_widget(btn_back)
 
-        self.status_label = Label(text="", font_size=20, bold=True, size_hint_y=0.08, halign='center')
+        self.status_label = Label(text="", font_size=19, bold=True, size_hint_y=0.07, halign='center')
         self.status_label.bind(size=lambda inst, val: setattr(inst, 'text_size', (inst.width * 0.95, None)))
         layout.add_widget(self.status_label)
 
         self.on_enter()
         self.add_widget(layout)
 
+    def _update_sound_button_ui(self):
+        if self.sound_enabled:
+            self.btn_sound.text = "Suoni: ATTIVI"
+            self.btn_sound.set_bg_color((0.18, 0.68, 0.45, 1))
+        else:
+            self.btn_sound.text = "Suoni: DISATTIVATI"
+            self.btn_sound.set_bg_color((0.55, 0.35, 0.38, 1))
+
+    def toggle_sound(self, instance):
+        self.sound_enabled = not self.sound_enabled
+        self._update_sound_button_ui()
+        if store is not None:
+            current_msg = self.victory_msg_input.text.strip() or DEFAULT_VICTORY_MSG
+            num_pairs = int(self.pairs_slider.value)
+            store.put(
+                'settings',
+                folder_path=DEFAULT_PATH,
+                victory_msg=current_msg,
+                num_pairs=num_pairs,
+                sound_enabled=self.sound_enabled
+            )
+
     def on_pairs_change(self, instance, value):
         num_pairs = int(value)
         self.pairs_label.text = f"Coppie: {num_pairs} ({num_pairs * 2} carte)"
-        current_msg = self.victory_msg_input.text.strip() or DEFAULT_VICTORY_MSG
-        store.put('settings', folder_path=DEFAULT_PATH, victory_msg=current_msg, num_pairs=num_pairs)
+        if store is not None:
+            current_msg = self.victory_msg_input.text.strip() or DEFAULT_VICTORY_MSG
+            store.put(
+                'settings',
+                folder_path=DEFAULT_PATH,
+                victory_msg=current_msg,
+                num_pairs=num_pairs,
+                sound_enabled=self.sound_enabled
+            )
 
     def on_enter(self):
         self.status_label.text = ""
         self.update_photo_count()
-        if store.exists('settings'):
+        if store is not None and store.exists('settings'):
             settings = store.get('settings')
             self.victory_msg_input.text = settings.get('victory_msg', DEFAULT_VICTORY_MSG)
             saved_pairs = settings.get('num_pairs', 8)
             self.pairs_slider.value = saved_pairs
             self.pairs_label.text = f"Coppie: {saved_pairs} ({saved_pairs * 2} carte)"
+            self.sound_enabled = settings.get('sound_enabled', True)
         else:
             self.victory_msg_input.text = DEFAULT_VICTORY_MSG
             self.pairs_slider.value = 8
+            self.sound_enabled = True
+        self._update_sound_button_ui()
 
     def update_photo_count(self):
         count = len(get_internal_photos())
@@ -523,35 +561,76 @@ class OptionsScreen(Screen):
         self.manager.current = 'internal_gallery'
 
     def open_gallery(self, instance):
-        try:
-            kwargs = {
-                "on_selection": self.handle_selection,
-                "multiple": True
-            }
-            if platform != 'android':
-                kwargs["filters"] = [["Immagini", "*.png", "*.jpg", "*.jpeg", "*.webp"]]
-            filechooser.open_file(**kwargs)
-        except Exception as e:
-            self.status_label.color = (1, 0.3, 0.3, 1)
-            self.status_label.text = f"Errore galleria: {e}"
+        if platform == 'android':
+            try:
+                activity.unbind(on_activity_result=self._on_android_activity_result)
+                activity.bind(on_activity_result=self._on_android_activity_result)
+
+                intent = Intent(Intent.ACTION_GET_CONTENT)
+                intent.setType("image/*")
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
+                intent.addCategory(Intent.CATEGORY_OPENABLE)
+
+                PythonActivity = autoclass('org.kivy.android.PythonActivity')
+                chooser = Intent.createChooser(intent, "Seleziona le foto")
+                PythonActivity.mActivity.startActivityForResult(chooser, 1001)
+            except Exception as e:
+                self.status_label.color = (1, 0.3, 0.3, 1)
+                self.status_label.text = f"Errore galleria: {e}"
+        else:
+            try:
+                filechooser.open_file(
+                    on_selection=self.handle_selection,
+                    multiple=True,
+                    filters=[["Immagini", "*.png", "*.jpg", "*.jpeg", "*.webp"]]
+                )
+            except Exception as e:
+                self.status_label.color = (1, 0.3, 0.3, 1)
+                self.status_label.text = f"Errore galleria: {e}"
+
+    def _on_android_activity_result(self, request_code, result_code, intent):
+        if request_code != 1001:
+            return
+        activity.unbind(on_activity_result=self._on_android_activity_result)
+
+        # RESULT_OK su Android vale -1
+        if result_code != -1 or intent is None:
+            return
+
+        uris = []
+        clip_data = intent.getClipData()
+        if clip_data is not None:
+            count = clip_data.getItemCount()
+            for i in range(count):
+                uri = clip_data.getItemAt(i).getUri()
+                if uri is not None:
+                    uris.append(uri.toString())
+        elif intent.getData() is not None:
+            uris.append(intent.getData().toString())
+
+        if uris:
+            self.handle_selection(uris)
 
     def handle_selection(self, selection):
-        Clock.schedule_once(lambda dt: self._copy_selected_files(selection), 0)
+        self.status_label.color = (1, 0.9, 0.3, 1)
+        self.status_label.text = "Importazione foto in corso..."
+        Clock.schedule_once(lambda dt: self._copy_selected_files(selection), 0.05)
 
     def _open_image_any_platform(self, src_path):
         src_str = str(src_path)
         if platform == 'android' and src_str.startswith('content://'):
-            from jnius import autoclass
             Uri = autoclass('android.net.Uri')
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
             resolver = PythonActivity.mActivity.getContentResolver()
             input_stream = resolver.openInputStream(Uri.parse(src_str))
 
             baos = autoclass('java.io.ByteArrayOutputStream')()
-            data = input_stream.read()
-            while data != -1:
-                baos.write(data)
-                data = input_stream.read()
+            buf = bytearray(8192)
+            while True:
+                n = input_stream.read(buf)
+                if n <= 0:
+                    break
+                baos.write(buf, 0, n)
             input_stream.close()
 
             raw_bytes = bytes(baos.toByteArray())
@@ -593,7 +672,14 @@ class OptionsScreen(Screen):
     def save_settings(self, instance):
         victory_msg = self.victory_msg_input.text.strip() or DEFAULT_VICTORY_MSG
         num_pairs = int(self.pairs_slider.value)
-        store.put('settings', folder_path=DEFAULT_PATH, victory_msg=victory_msg, num_pairs=num_pairs)
+        if store is not None:
+            store.put(
+                'settings',
+                folder_path=DEFAULT_PATH,
+                victory_msg=victory_msg,
+                num_pairs=num_pairs,
+                sound_enabled=self.sound_enabled
+            )
         self.status_label.color = (0.3, 1, 0.3, 1)
         self.status_label.text = "Impostazioni salvate!"
 
@@ -650,7 +736,6 @@ class MemoryButton(Button):
 class GameScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.tada_sound = SoundLoader.load(TADA_WAV_PATH)
 
         self.main_layout = BoxLayout(orientation='vertical', padding=12, spacing=12)
 
@@ -726,11 +811,7 @@ class GameScreen(Screen):
                 Clock.schedule_once(self.check_match, 0.8)
 
     def show_matched_preview(self, image_path, is_last_pair):
-        """Mostra la foto indovinata e suona un dolce carillon quando si trova una coppia."""
-        if self.tada_sound:
-            self.tada_sound.stop()
-            self.tada_sound.play()
-
+        """Mostra la foto indovinata quando si trova una coppia."""
         modal = ModalView(
             size_hint=(0.90, 0.80),
             background_color=(0, 0, 0, 0.78),
@@ -883,7 +964,7 @@ class VictoryScreen(Screen):
         self.images_cache = images
         self.stats_label.text = f"Partita completata in {attempts} tentativi!"
 
-        if store.exists('settings'):
+        if store is not None and store.exists('settings'):
             custom_msg = store.get('settings').get('victory_msg', DEFAULT_VICTORY_MSG)
         else:
             custom_msg = DEFAULT_VICTORY_MSG
@@ -891,7 +972,7 @@ class VictoryScreen(Screen):
         self.message_label.text = custom_msg
 
     def on_enter(self):
-        if self.victory_sound:
+        if self.victory_sound and is_sound_enabled():
             self.victory_sound.stop()
             self.victory_sound.play()
 
@@ -903,6 +984,8 @@ class VictoryScreen(Screen):
         self.start_confetti()
 
     def on_leave(self):
+        if self.victory_sound:
+            self.victory_sound.stop()
         self.stop_confetti()
 
     def start_confetti(self):
@@ -973,6 +1056,7 @@ class VictoryScreen(Screen):
 
 class MemoApp(App):
     def build(self):
+        init_app_paths(self)
         sm = ScreenManager()
         sm.add_widget(MainMenuScreen(name='menu'))
         sm.add_widget(OptionsScreen(name='options'))
@@ -984,7 +1068,6 @@ class MemoApp(App):
     def on_start(self):
         if platform == 'android':
             from android.permissions import request_permissions, Permission
-            from jnius import autoclass
             BuildVersion = autoclass('android.os.Build$VERSION')
 
             perms = [
