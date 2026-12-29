@@ -566,10 +566,13 @@ class OptionsScreen(Screen):
                 activity.unbind(on_activity_result=self._on_android_activity_result)
                 activity.bind(on_activity_result=self._on_android_activity_result)
 
-                intent = Intent(Intent.ACTION_GET_CONTENT)
+                # ACTION_OPEN_DOCUMENT è lo standard raccomandato da Android 10+
+                intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
                 intent.setType("image/*")
                 intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
                 intent.addCategory(Intent.CATEGORY_OPENABLE)
+                # Concede esplicitamente il permesso di lettura temporaneo sull'URI
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
                 PythonActivity = autoclass('org.kivy.android.PythonActivity')
                 chooser = Intent.createChooser(intent, "Seleziona le foto")
@@ -618,22 +621,35 @@ class OptionsScreen(Screen):
 
     def _open_image_any_platform(self, src_path):
         src_str = str(src_path)
-        if platform == 'android' and src_str.startswith('content://'):
+        if platform == 'android':
             Uri = autoclass('android.net.Uri')
+            File = autoclass('java.io.File')
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
             resolver = PythonActivity.mActivity.getContentResolver()
-            input_stream = resolver.openInputStream(Uri.parse(src_str))
 
-            baos = autoclass('java.io.ByteArrayOutputStream')()
-            buf = bytearray(8192)
-            while True:
-                n = input_stream.read(buf)
-                if n <= 0:
-                    break
-                baos.write(buf, 0, n)
-            input_stream.close()
+            # Converte anche eventuali percorsi file:// o assoluti in Uri valido
+            if src_str.startswith('content://') or src_str.startswith('file://'):
+                uri = Uri.parse(src_str)
+            else:
+                uri = Uri.fromFile(File(src_str))
 
-            raw_bytes = bytes(baos.toByteArray())
+            input_stream = resolver.openInputStream(uri)
+            if input_stream is None:
+                raise IOError("Impossibile aprire lo stream dell'immagine")
+
+            try:
+                # Lettura sicura compatibile con Pyjnius su Android 10
+                baos = autoclass('java.io.ByteArrayOutputStream')()
+                buf = [0] * 8192
+                while True:
+                    n = input_stream.read(buf)
+                    if n <= 0:
+                        break
+                    baos.write(buf, 0, n)
+                raw_bytes = bytes(baos.toByteArray())
+            finally:
+                input_stream.close()
+
             return PILImage.open(io.BytesIO(raw_bytes))
         else:
             return PILImage.open(src_str)
@@ -1070,14 +1086,10 @@ class MemoApp(App):
             from android.permissions import request_permissions, Permission
             BuildVersion = autoclass('android.os.Build$VERSION')
 
-            perms = [
-                Permission.READ_EXTERNAL_STORAGE,
-                Permission.WRITE_EXTERNAL_STORAGE
-            ]
             if BuildVersion.SDK_INT >= 33:
-                perms.append(Permission.READ_MEDIA_IMAGES)
-
-            request_permissions(perms)
+                request_permissions([Permission.READ_MEDIA_IMAGES])
+            else:
+                request_permissions([Permission.READ_EXTERNAL_STORAGE])
 
 
 if __name__ == '__main__':
